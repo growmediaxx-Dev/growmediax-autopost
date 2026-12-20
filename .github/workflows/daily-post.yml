@@ -1,0 +1,50 @@
+name: 1 - Create daily post (asks for approval)
+
+on:
+  schedule:
+    - cron: "30 4 * * *"   # every day 10:00 AM IST (04:30 UTC)
+  workflow_dispatch:        # "Run workflow" button, also used by /redo
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Find trend, write post, make design
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python main.py create
+
+      - name: Save image in the repo
+        run: |
+          git config user.name "growmediax-bot"
+          git config user.email "info@growmediax.com"
+          git add posts history.json
+          git commit -m "New post for approval" || true
+          git push
+
+      - name: Ask Dev for approval (GitHub issue)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sleep 15
+          gh label create pending-post --color 19D3A8 --force
+          gh issue create \
+            --title "$(cat issue_title.txt)" \
+            --body-file issue_body.md \
+            --label pending-post \
+            --assignee "$GITHUB_REPOSITORY_OWNER"
