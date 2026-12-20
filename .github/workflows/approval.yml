@@ -1,0 +1,75 @@
+name: 2 - Approve / redo / reject
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+jobs:
+  decide:
+    # Only Dev (the repo owner) can approve, and only on post-approval issues
+    if: >-
+      github.event.comment.user.login == github.repository_owner &&
+      contains(github.event.issue.labels.*.name, 'pending-post') &&
+      github.event.issue.state == 'open'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE: ${{ github.event.issue.number }}
+      ISSUE_TITLE: ${{ github.event.issue.title }}
+      COMMENT: ${{ github.event.comment.body }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the command
+        id: cmd
+        run: |
+          c="$(echo "$COMMENT" | tr '[:upper:]' '[:lower:]' | xargs)"
+          case "$c" in
+            /approve*) echo "do=approve" >> "$GITHUB_OUTPUT" ;;
+            /redo*)    echo "do=redo"    >> "$GITHUB_OUTPUT" ;;
+            /reject*)  echo "do=reject"  >> "$GITHUB_OUTPUT" ;;
+            *)         echo "do=none"    >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - uses: actions/setup-python@v5
+        if: steps.cmd.outputs.do == 'approve'
+        with:
+          python-version: "3.12"
+
+      - name: Publish to Instagram
+        if: steps.cmd.outputs.do == 'approve'
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: |
+          pip install requests feedparser
+          python main.py publish "$ISSUE_TITLE"
+          git config user.name "growmediax-bot"
+          git config user.email "info@growmediax.com"
+          git add posts
+          git commit -m "Published: $ISSUE_TITLE" || true
+          git push
+          gh issue comment "$ISSUE" --body "✅ Instagram par publish ho gaya!"
+          gh issue close "$ISSUE"
+
+      - name: Make a new post instead
+        if: steps.cmd.outputs.do == 'redo'
+        run: |
+          gh issue comment "$ISSUE" --body "🔄 Naya post ban raha hai, 3-4 minute mein naya approval request aayega."
+          gh issue close "$ISSUE" --reason "not planned"
+          gh workflow run daily-post.yml
+
+      - name: Skip today
+        if: steps.cmd.outputs.do == 'reject'
+        run: |
+          gh issue comment "$ISSUE" --body "❌ Theek hai, ye post publish nahi hogi."
+          gh issue close "$ISSUE" --reason "not planned"
+
+      - name: Tell Dev if publishing failed
+        if: failure()
+        run: gh issue comment "$ISSUE" --body "⚠️ Publish nahi ho paya. Actions tab mein error dekhein, phir dobara /approve likhein."
