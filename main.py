@@ -182,8 +182,15 @@ def next_queued(history):
     if not file.exists():
         return None
     used = {h.get("queue_image") for h in history}
-    for item in json.loads(file.read_text()):
-        if item["image"] not in used and (QUEUE / item["image"]).exists():
+    today = now_ist().strftime("%Y-%m-%d")
+    ready = [i for i in json.loads(file.read_text())
+             if i["image"] not in used and (QUEUE / i["image"]).exists()]
+    # Festival posters have a "date" and go out only on that day (e.g. Christmas on 2026-12-25)
+    for item in ready:
+        if item.get("date") == today:
+            return dict(item, source="festival poster", source_note="GrowMediaX queue")
+    for item in ready:
+        if not item.get("date"):
             return dict(item, source="ready-made poster", source_note="GrowMediaX queue")
     return None
 
